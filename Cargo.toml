@@ -1,0 +1,23 @@
+[package]
+name = "sanitizer"
+version = "0.1.0"
+edition = "2021"
+description = "SiteClaw 三层敏感信息脱敏组件：基础特征检测 / 上下文判定 / 动态掩码，编译为 cdylib .so 供宿主 FFI 集成"
+license = "MIT"
+
+# 独立工作区（本仓库嵌套于 SiteClaw 目录树内，需显式切断 workspace 上溯）
+[workspace]
+
+[lib]
+# cdylib = libsanitizer.so（宿主 FFI 集成）；rlib = 本仓库内测试/示例直接用 Rust API
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# 检测漏斗（AGENTS.md 人工确认已批，版本与 SiteClaw 治理清单一致）
+regex = { version = "=1.13.1" }
+aho-corasick = { version = "=1.1.5" }
+# 语义层 ONNX 进程内 NER（方案二：自训模型推理，纯 Rust 无原生二进制）
+tokenizers = { version = "=0.22.2", default-features = false, features = ["onig"] }
+tract-onnx = { version = "=0.22.6" }
+# 规则库 JSON 解析（与 SiteClaw 同栈，解析行为一致）
+ylong_json = { git = "https://gitcode.com/DeepRust/OpenDeepRust.git", branch = "main", features = ["ascii_only", "log"] }
