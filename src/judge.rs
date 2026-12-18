@@ -87,15 +87,40 @@ fn value_is_weak(value: &str, finding: &Finding) -> bool {
 }
 
 /// E3：间接引用（`secret = get_secret_key()` / `headers['apikey']`——值是引用
-/// 而非字面量；Detect-Secrets `is_indirect_reference` 同语义）
-fn is_indirect_reference(value: &str) -> bool {
+/// 而非字面量；Detect-Secrets `is_indirect_reference` 同语义）。
+///
+/// 三种形态：
+/// ① 值本身呈调用/环境引用（get_/fetch_/request/os.environ 前缀，或含成对括号）；
+/// ② **括号截断兜底**：generic 系规则捕获字符集不含 `(`，调用形态的括号进不了
+///    值——非引号赋值 + 值为小写蛇形标识符 + 值后紧随 `(` → 函数调用
+///    （`secret = load_config()` 类，此前被误判 Real 掩码）；
+///    约束三重收紧防误豁免：非引号（引号内是字面量）、纯小写蛇形
+///    （大写/特殊字符的真实密钥形态不命中）、紧随 `(`（普通赋值不命中）。
+fn is_indirect_reference(content: &str, finding: &super::finding::Finding) -> bool {
+    let value = finding.slice(content);
     let trimmed = value.trim();
-    (trimmed.starts_with("get_")
+    if trimmed.is_empty() {
+        return false;
+    }
+    let call_shape = (trimmed.starts_with("get_")
         || trimmed.starts_with("fetch_")
         || trimmed.starts_with("request")
         || trimmed.starts_with("os.environ")
         || (trimmed.contains('(') && trimmed.contains(')')))
-        && !trimmed.contains(' ') // 函数调用形态，排除普通句子
+        && !trimmed.contains(' '); // 函数调用形态，排除普通句子
+    if call_shape {
+        return true;
+    }
+    // 括号截断兜底（形态②）
+    let before = &content[..finding.start];
+    if before.ends_with('"') || before.ends_with('\'') {
+        return false; // 引号赋值 = 字面量，不做调用推断
+    }
+    let snake = trimmed.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b == b'_' || b.is_ascii_digit());
+    snake && content[finding.end..].trim_start().starts_with('(')
 }
 
 /// 判定：单条 finding 的三态裁决
@@ -104,7 +129,7 @@ pub fn judge(content: &str, finding: &Finding) -> Verdict {
     let strong = STRONG_PREFIX_CATEGORIES.contains(&finding.category.as_str());
 
     // E3：间接引用 → Mock（无论类别，引用不是泄漏）
-    if is_indirect_reference(value) {
+    if is_indirect_reference(content, finding) {
         return Verdict::Mock;
     }
 

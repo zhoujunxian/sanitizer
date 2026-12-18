@@ -192,3 +192,34 @@ fn llt_tl_sanitizer_onnx_live_014_functional_p2() {
     assert!(masked.masked.contains("<REDACTED_"), "PII 应被掩码: {}", masked.masked);
     assert!(!masked.masked.contains("john@example.com"), "邮箱明文不得残留: {}", masked.masked);
 }
+
+/// 用例号：llt_tl_sanitizer_judge_indirect_016_functional_p1
+/// 测试点：E3 括号截断兜底——非引号蛇形标识符 + 紧随 `(` → Mock（load_config 类）；
+/// 对照：引号内字面量 + 括号注释不豁免（Real）；大写密钥形态 + 括号注释不豁免
+#[test]
+fn llt_tl_sanitizer_judge_indirect_016_functional_p1() {
+    // ① 括号截断兜底：捕获值 `load_config`（`(` 被字符集截断）→ 兜底判 Mock
+    let code = "secret = load_config()";
+    let findings = Sanitizer::builtin().detect(code);
+    let kv: Vec<_> = findings.iter().filter(|f| f.category == CAT_GENERIC_SECRET).collect();
+    assert!(!kv.is_empty(), "赋值模式应检出");
+    for f in kv {
+        assert_eq!(judge(code, f), Verdict::Mock, "函数调用引用应豁免（括号截断兜底）");
+    }
+    // ② 对照：引号字面量 + 括号注释 → Real（引号内是字面量，不做调用推断）
+    let code2 = "token = \"eyJhbGciOiJIUzI1NiJ9\" (JWT used by service)";
+    let findings2 = Sanitizer::builtin().detect(code2);
+    let kv2: Vec<_> = findings2.iter().filter(|f| f.category == CAT_GENERIC_SECRET).collect();
+    assert!(!kv2.is_empty(), "JWT 字面量应检出");
+    for f in kv2 {
+        assert_eq!(judge(code2, f), Verdict::Real, "引号字面量不得被调用推断豁免");
+    }
+    // ③ 对照：大写密钥形态（INI 无引号）+ 括号注释 → Real（蛇形约束不命中）
+    let code3 = "aws_key = AKIASXF7T3V7NCQD2GOB (production)";
+    let findings3 = Sanitizer::builtin().detect(code3);
+    assert!(
+        findings3.iter().any(|f| f.category == "CLOUD_CRED"),
+        "INI 无引号密钥应检出: {:?}",
+        findings3.iter().map(|f| f.rule_id.clone()).collect::<Vec<_>>()
+    );
+}
