@@ -102,11 +102,13 @@ fn is_indirect_reference(content: &str, finding: &super::finding::Finding) -> bo
     if trimmed.is_empty() {
         return false;
     }
+    // 注：不再含"值含括号即调用"子句——whole-match 捕获会把包裹密钥的括号带进值
+    // （azure secret `(QtT8Q~...)` 被误豁免，v4 差分复核实证）；调用形态由前缀子句
+    // + 括号截断兜底覆盖
     let call_shape = (trimmed.starts_with("get_")
         || trimmed.starts_with("fetch_")
         || trimmed.starts_with("request")
-        || trimmed.starts_with("os.environ")
-        || (trimmed.contains('(') && trimmed.contains(')')))
+        || trimmed.starts_with("os.environ"))
         && !trimmed.contains(' '); // 函数调用形态，排除普通句子
     if call_shape {
         return true;
