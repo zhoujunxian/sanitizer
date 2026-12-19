@@ -97,6 +97,12 @@ fn value_is_weak(value: &str, finding: &Finding) -> bool {
 ///    约束三重收紧防误豁免：非引号（引号内是字面量）、纯小写蛇形
 ///    （大写/特殊字符的真实密钥形态不命中）、紧随 `(`（普通赋值不命中）。
 fn is_indirect_reference(content: &str, finding: &super::finding::Finding) -> bool {
+    // **引号守卫（统一入口）**：值紧邻引号 = 字面量赋值，绝不做调用推断——
+    // 对抗实证：`api_key = "get_secret999"` 引号内真值曾被 get_ 前缀子句误豁免
+    let before = &content[..finding.start];
+    if before.ends_with('"') || before.ends_with('\'') {
+        return false;
+    }
     let value = finding.slice(content);
     let trimmed = value.trim();
     if trimmed.is_empty() {
@@ -113,11 +119,7 @@ fn is_indirect_reference(content: &str, finding: &super::finding::Finding) -> bo
     if call_shape {
         return true;
     }
-    // 括号截断兜底（形态②）
-    let before = &content[..finding.start];
-    if before.ends_with('"') || before.ends_with('\'') {
-        return false; // 引号赋值 = 字面量，不做调用推断
-    }
+    // 括号截断兜底（形态②，与引号守卫互斥——走到这里必是非引号赋值）
     let snake = trimmed.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
         && trimmed
             .bytes()

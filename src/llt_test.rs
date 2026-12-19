@@ -223,3 +223,29 @@ fn llt_tl_sanitizer_judge_indirect_016_functional_p1() {
         findings3.iter().map(|f| f.rule_id.clone()).collect::<Vec<_>>()
     );
 }
+
+/// 用例号：llt_tl_sanitizer_judge_indirect_017_functional_p1
+/// 测试点：E3 引号守卫——引号内 get_ 前缀真值不得被调用推断豁免（对抗实证修复）；
+/// 无引号变量引用照常豁免
+#[test]
+fn llt_tl_sanitizer_judge_indirect_017_functional_p1() {
+    // ① 引号内真值：get_ 前缀不豁免 → Real 掩码
+    let code = "api_key = \"get_secret999\"";
+    let findings = Sanitizer::builtin().detect(code);
+    let kv: Vec<_> = findings.iter().filter(|f| f.category == CAT_GENERIC_SECRET).collect();
+    assert!(!kv.is_empty(), "引号字面量应检出");
+    for f in kv {
+        // 引号守卫生效：不再被 E3 误豁免。值熵 ~2.8 < 3.0 → E2 弱 → 单弱 →
+        // Uncertain（fail-closed 仍掩码，安全结果与 Real 等价）
+        let v = judge(code, f);
+        assert!(matches!(v, Verdict::Real | Verdict::Uncertain), "引号内 get_ 真值不得豁免（引号守卫），实际 {:?}", v);
+        assert_ne!(v, Verdict::Mock, "引号内 get_ 真值绝不得豁免");
+    }
+    // ② 无引号变量引用：照常豁免
+    let code2 = "api_key = get_secret999";
+    let findings2 = Sanitizer::builtin().detect(code2);
+    let kv2: Vec<_> = findings2.iter().filter(|f| f.category == CAT_GENERIC_SECRET).collect();
+    for f in kv2 {
+        assert_eq!(judge(code2, f), Verdict::Mock, "无引号引用应豁免");
+    }
+}
