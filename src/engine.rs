@@ -88,7 +88,11 @@ impl Sanitizer {
                     continue;
                 }
                 // ③.5 per-rule allowlist 豁免（gitleaks 精确率承重墙）
-                if allowlisted(def, content, caps.get(0).map(|m| m.as_str()).unwrap_or(value), value) {
+                let (match_start, match_end) = caps
+                    .get(0)
+                    .map(|m| (m.start(), m.end()))
+                    .unwrap_or((s, e));
+                if allowlisted(def, content, match_start, match_end, value) {
                     continue;
                 }
                 // ④ 误报剪枝（确定性函数，SecretBench 误报族：UUID/序列/摘要）
@@ -139,18 +143,27 @@ impl Sanitizer {
 
 /// allowlist 豁免判定（gitleaks 语义：OR 模式任一条件命中即豁免；
 /// AND 模式全部命中才豁免）。regexTarget 决定正则作用对象。
-fn allowlisted(def: &super::rules::RuleDef, content: &str, full_match: &str, value: &str) -> bool {
+fn allowlisted(
+    def: &super::rules::RuleDef,
+    content: &str,
+    match_start: usize,
+    match_end: usize,
+    value: &str,
+) -> bool {
     if def.allowlists.is_empty() {
         return false;
     }
+    // 行提取以**匹配起始位置**为准——原实现误用 match 字节长度当偏移，
+    // 非 0 起始的匹配全部取错行（regexTarget=line 的 allowlist 静默失效，OCR 审计）
+    let full_match = &content[match_start.min(content.len())..match_end.min(content.len())];
     let line = {
-        let ls = content[..full_match.len().min(content.len())]
+        let ls = content[..match_start.min(content.len())]
             .rfind('\n')
             .map(|i| i + 1)
             .unwrap_or(0);
-        let le = content[full_match.len().min(content.len())..]
+        let le = content[match_start.min(content.len())..]
             .find('\n')
-            .map(|i| full_match.len().min(content.len()) + i)
+            .map(|i| match_start.min(content.len()) + i)
             .unwrap_or(content.len());
         content[ls..le].to_string()
     };

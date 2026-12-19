@@ -50,14 +50,24 @@ impl OnnxNer {
         let chars: Vec<char> = text.chars().collect();
         let mut raw: Vec<(String, usize, usize, f32)> = Vec::new();
         let n = chars.len();
+        // 字节偏移累计（tokenizers 的 offsets 是相对 chunk 的**字节**偏移，
+        // CJK 多字节下若用字符索引会把两类偏移混用——OCR 审计实证，多块中文必错位）
         let mut start = 0usize;
+        let mut byte_start = 0usize;
         while start < n {
             let end = (start + CHUNK_CHARS).min(n);
             let chunk: String = chars[start..end].iter().collect();
-            self.detect_chunk(&chunk, start, &mut raw);
+            self.detect_chunk(&chunk, byte_start, &mut raw);
             if end == n {
                 break;
             }
+            byte_start += chunk.as_bytes().len()
+                - text
+                    .chars()
+                    .skip(end - CHUNK_OVERLAP)
+                    .take(CHUNK_OVERLAP)
+                    .map(|c| c.len_utf8())
+                    .sum::<usize>(); // 重叠区字节不重复累计
             start = end.saturating_sub(CHUNK_OVERLAP);
         }
         // 跨块去重：同类别且字节区间重叠保留最早/最长者
@@ -78,7 +88,9 @@ impl OnnxNer {
         char_offset: usize,
         out: &mut Vec<(String, usize, usize, f32)>,
     ) {
-        let enc = match self.tokenizer.encode(chunk, true) {
+        // add_special_tokens=false：特殊 token 由下方手动构造——避免 encode(true)
+        // 自带 [CLS]/[SEP] 与手动 push 叠加成双重特殊 token（偏离训练分布，OCR 审计实证）
+        let enc = match self.tokenizer.encode(chunk, false) {
             Ok(e) => e,
             Err(_) => return,
         };
@@ -134,8 +146,26 @@ impl OnnxNer {
         };
         let mut cur: Option<(String, usize, usize, f32)> = None;
         let mut prev_type: Option<String> = None;
+        // offsets 与 ids_full 的对齐：ids_full = [CLS] + enc_ids + [SEP] + pad，
+        // enc 的 offsets（encode(false) 无特殊 token）索引 j 对应 ids_full 的 i = j+1。
+        // logits[i] 属于 ids_full[i]，故 offsets 取 i-1（i==0 为手动 CLS 无 offset，
+        // i>n_real 为 [SEP]/pad 无 offset——此前两种形态都存在错位：encode(true)
+        // 的 CLS 行 + offsets[i] 直接索引，正是中文 span"吞邻字"的根因）
+        let n_off = enc.get_offsets().len();
         for i in 0..FIXED_SEQ {
-            let (byte_start, byte_end) = enc.get_offsets()[i.min(enc.get_offsets().len() - 1)];
+            if i == 0 {
+                continue; // [CLS]（手动构造，无对应 enc offset）
+            }
+            if i > n_real {
+                flush(&cur, out);
+                cur = None;
+                prev_type = None;
+                break; // [SEP] / pad 之后结束
+            }
+            if i - 1 >= n_off {
+                continue; // 防御：offsets 不足（截断场景）
+            }
+            let (byte_start, byte_end) = enc.get_offsets()[i - 1];
             if byte_start == byte_end {
                 flush(&cur, out);
                 cur = None;

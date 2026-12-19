@@ -41,15 +41,25 @@ const MOCK_VALUE_WORDS: [&str; 11] = [
 /// Mock 词的边界判定：词后紧跟结尾/数字/下划线/连字符才算
 /// （"test123" ✓；"MyProstate99" ✗ 防子串误伤）
 fn contains_mock_word(lower: &str) -> bool {
+    // 双侧边界：词后须为结尾/数字/下划线/连字符，词前须为非字母（防
+    // unittest123 / contest2024 中缀误命中——OCR 审计实证）
     MOCK_VALUE_WORDS.iter().any(|w| {
-        if let Some(pos) = lower.find(w) {
-            let after = &lower[pos + w.len()..];
-            after.is_empty()
+        let mut search_from = 0usize;
+        while let Some(pos) = lower[search_from..].find(w) {
+            let abs = search_from + pos;
+            let before_ok = abs == 0
+                || !lower[..abs]
+                    .ends_with(|c: char| c.is_ascii_alphabetic());
+            let after = &lower[abs + w.len()..];
+            let after_ok = after.is_empty()
                 || after
-                    .starts_with(|c: char| c.is_ascii_digit() || c == '_' || c == '-')
-        } else {
-            false
+                    .starts_with(|c: char| c.is_ascii_digit() || c == '_' || c == '-');
+            if before_ok && after_ok {
+                return true;
+            }
+            search_from = abs + 1;
         }
+        false
     })
 }
 
@@ -75,7 +85,32 @@ fn identifier_hints_mock(content: &str, start: usize) -> bool {
     const MOCK_IDENT_WORDS: [&str; 8] = [
         "test", "mock", "dummy", "example", "fake", "demo", "sample", "placeholder",
     ];
-    MOCK_IDENT_WORDS.iter().any(|w| ident.contains(w))
+    MOCK_IDENT_WORDS.iter().any(|w| {
+        // 词边界：标识符段内以 _/-/数字 分隔的完整词（OCR 审计：latest_version
+        // 中缀 la-test-... 误命中）
+        let mut from = 0usize;
+        let mut hit = false;
+        while let Some(pos) = ident[from..].find(w) {
+            let abs = from + pos;
+            let before_ok = abs == 0
+                || ident[..abs]
+                    .chars()
+                    .next_back()
+                    .map(|c| c == '_' || c == '-' || c.is_ascii_digit())
+                    .unwrap_or(false);
+            let after_ok = ident[abs + w.len()..]
+                .chars()
+                .next()
+                .map(|c| c == '_' || c == '-' || c.is_ascii_digit())
+                .unwrap_or(true);
+            if before_ok && after_ok {
+                hit = true;
+                break;
+            }
+            from = abs + 1;
+        }
+        hit
+    })
 }
 
 /// E2：值形态弱证据（弱值 = 低熵/纯数字/以 EXAMPLE 尾缀/AWS 文档样例）

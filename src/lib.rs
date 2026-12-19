@@ -116,6 +116,9 @@ macro_rules! error_log {
 /// String → 堆缓冲（供 BufC 返回）
 fn into_buf(s: String) -> BufC {
     let mut v = s.into_bytes();
+    // 精确容量：free_buf 按 len 重建 Vec 释放，shrink 防止 capacity > len
+    // 的分配尾部永不归还（OCR 审计：缓慢泄漏）
+    v.shrink_to_fit();
     let ptr = v.as_mut_ptr();
     let len = v.len();
     std::mem::forget(v);

@@ -48,7 +48,13 @@ impl SemanticPiiAnalyzer for OnnxAnalyzer {
     fn analyze(&self, text: &str) -> Result<Vec<Finding>, SanitizerError> {
         let mut out = Vec::new();
         for (cat, s, e, score) in self.inner.detect(text) {
+            // UTF-8 字符边界防御：偏移落在多字节字符中间会 panic（OCR 审计），
+            // 钳位到最近边界；仍非法则跳过
             if e > text.len() || s >= e {
+                continue;
+            }
+            // 非字符边界（byte/char 混算残留）→ 跳过该 finding（text.get 无 panic）
+            if text.get(s..e).is_none() {
                 continue;
             }
             out.push(Finding {

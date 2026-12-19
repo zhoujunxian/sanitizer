@@ -125,8 +125,11 @@ pub fn from_json(json: &str) -> Result<Rules, SanitizerError> {
                 let mut regexes = Vec::new();
                 if let Some(rx) = al.get("regexes").and_then(|v| v.as_array()) {
                     for pat in rx.iter().filter_map(|p| p.as_str()) {
-                        if let Ok(r) = regex::Regex::new(pat) {
-                            regexes.push(r);
+                        match regex::Regex::new(pat) {
+                            Ok(r) => regexes.push(r),
+                            Err(e) => crate::warn!(
+                                "[sanitizer] 规则 {id} allowlist 正则编译失败跳过: {e}"
+                            ),
                         }
                     }
                 }
