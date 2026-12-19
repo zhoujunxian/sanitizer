@@ -249,3 +249,41 @@ fn llt_tl_sanitizer_judge_indirect_017_functional_p1() {
         assert_eq!(judge(code2, f), Verdict::Mock, "无引号引用应豁免");
     }
 }
+
+/// 用例号：llt_tl_sanitizer_judge_matrix_018_functional_p1
+/// 测试点：判定阶梯组合矩阵——弱类别（GENERIC_SECRET/CN_PII）在
+/// 注释×mock词×E1×E2 关键组合下的裁决真值表（审计补测）
+#[test]
+fn llt_tl_sanitizer_judge_matrix_018_functional_p1() {
+    // (输入, 预期) —— 每行注释标注命中的分支
+    let cases: Vec<(&str, Verdict)> = vec![
+        // 分支 e：全强证据 → Real（值 ≥7 字符过 {7,128} 下限，熵 3.3 > 3.0）
+        ("api_key = \"Zk9mP2qR7v\"", Verdict::Real),          // E1✗ E2✗
+        ("api_key = \"P@ssw0rd!2024\"", Verdict::Real),        // 特殊字符高熵
+        // 分支 d：E2 单弱（熵 2.81 < 3.0）→ Uncertain
+        ("api_key = \"abc1234\"", Verdict::Uncertain),
+        // 分支 d：E1 单弱（标识符含 test）→ Uncertain
+        ("test_api_key = \"Zk9mP2qR7v\"", Verdict::Uncertain),
+        // 分支 c：E1+E2 双弱 → Mock
+        ("test_api_key = \"abc1234\"", Verdict::Mock),
+        // 分支 a：值内显式 mock 词（优先于 E1/E2）→ Mock
+        ("api_key = \"test1234\"", Verdict::Mock),
+        // 分支 b：注释上下文 → Mock（弱类别）
+        ("# api_key = \"Zk9mP2qR7v\"", Verdict::Mock),
+        // 分支 a 优先于 b：注释 + mock 词 → Mock
+        ("# api_key = \"test1234\"", Verdict::Mock),
+        // CN_PII 同阶梯：注释中手机号 → Mock
+        ("# phone 13812345678", Verdict::Mock),
+        // CN_PII 非注释 → Uncertain（11 位重复数字熵 2.91 < 3.0 → E2 弱 →
+        // 单弱证据；fail-closed 仍掩码，安全结果不变）
+        ("phone 13812345678", Verdict::Uncertain),
+        // 强前缀：注释不豁免 → Real（阶梯分支 3 在 b 之前）
+        ("# ghp_4tC9x8WqLbN2mKvR7yJdXeFhUgTaZsPwQr9X", Verdict::Real),
+    ];
+    for (code, expect) in cases {
+        let findings = Sanitizer::builtin().detect(code);
+        assert!(!findings.is_empty(), "应检出: {code}");
+        let v = judge(code, &findings[0]);
+        assert_eq!(v, expect, "组合矩阵失配: {code}");
+    }
+}

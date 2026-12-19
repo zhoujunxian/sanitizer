@@ -56,7 +56,14 @@ fn contains_mock_word(lower: &str) -> bool {
 /// E1：标识符弱词（span 前同行最近标识符段命中 mock 词）
 fn identifier_hints_mock(content: &str, start: usize) -> bool {
     let line_start = content[..start].rfind('\n').map(|i| i + 1).unwrap_or(0);
-    let lhs = content[line_start..start].to_ascii_lowercase();
+    // 先剥掉值前的空白与赋值符（`test_api_key = ` → `test_api_key`）——
+    // 原实现直接 take_while，遇空格立即停止，标准空格赋值形态下 E1 恒 false
+    //（矩阵补测发现，设计意图的 `test_key = ` 形态从未生效）
+    // 循环裁剪尾部空白/引号/赋值符（`test_api_key = "` → `test_api_key`，
+    // 引号字面量形态同样适用）
+    let lhs = content[line_start..start]
+        .trim_end_matches(|c: char| c.is_whitespace() || c == '"' || c == '\'' || c == '=')
+        .to_ascii_lowercase();
     let ident: String = lhs
         .chars()
         .rev()
